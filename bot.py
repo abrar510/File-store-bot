@@ -1,34 +1,31 @@
 from pyrogram import Client, filters
+from pyrogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 from pyrogram.errors import UserNotParticipant
-from pyrogram.types import (
-    InlineKeyboardMarkup,
-    InlineKeyboardButton
-)
 import asyncio
+import os
 
 # =========================
 # CONFIG
 # =========================
 
-import os
-
 API_ID = int(os.getenv("API_ID"))
-
 API_HASH = os.getenv("API_HASH")
-
 BOT_TOKEN = os.getenv("BOT_TOKEN")
 
-# Force Subscribe Channel
+# Force Subscribe Channel ID
 FORCE_CHANNEL = int(os.getenv("FORCE_CHANNEL"))
 
-# Store Channel
+# File Store Channel ID
 STORE_CHANNEL = int(os.getenv("STORE_CHANNEL"))
 
-# Auto Delete Time (Seconds)
+# Channel Link
+CHANNEL_LINK = os.getenv("CHANNEL_LINK")
+
+# Auto Delete Time (10 Minutes)
 AUTO_DELETE_TIME = 600
 
-# Private Channel Link
-CHANNEL_LINK = os.getenv("CHANNEL_LINK")
+# =========================
+# BOT CLIENT
 # =========================
 
 app = Client(
@@ -39,7 +36,7 @@ app = Client(
 )
 
 # =========================
-# FORCE SUB CHECK
+# CHECK SUBSCRIPTION
 # =========================
 
 async def is_joined(user_id):
@@ -49,7 +46,10 @@ async def is_joined(user_id):
             user_id
         )
 
-        return member.status not in ["left", "kicked"]
+        return member.status not in [
+            "left",
+            "kicked"
+        ]
 
     except UserNotParticipant:
         return False
@@ -61,7 +61,7 @@ async def is_joined(user_id):
 # AUTO DELETE
 # =========================
 
-async def delete_after(file_msg, warning_msg):
+async def delete_after(file_msg, warn_msg):
     await asyncio.sleep(AUTO_DELETE_TIME)
 
     try:
@@ -70,19 +70,86 @@ async def delete_after(file_msg, warning_msg):
         pass
 
     try:
-        await warning_msg.delete()
+        await warn_msg.delete()
     except:
         pass
 
-
 # =========================
-# START
+# START COMMAND
 # =========================
 
 @app.on_message(filters.command("start"))
 async def start_handler(client, message):
 
     user_id = message.from_user.id
+
+    # File Link Open
+    if len(message.command) > 1:
+
+        try:
+            file_id = int(message.command[1])
+
+            if not await is_joined(user_id):
+
+                buttons = InlineKeyboardMarkup(
+                    [
+                        [
+                            InlineKeyboardButton(
+                                "📢 Join Channel",
+                                url=CHANNEL_LINK
+                            )
+                        ],
+                        [
+                            InlineKeyboardButton(
+                                "🔄 Try Again",
+                                callback_data=f"check_{file_id}"
+                            )
+                        ]
+                    ]
+                )
+
+                await message.reply_text(
+                    "⚠️ Join our channel first to access this file.",
+                    reply_markup=buttons
+                )
+                return
+
+            sent = await client.copy_message(
+                chat_id=message.chat.id,
+                from_chat_id=STORE_CHANNEL,
+                message_id=file_id
+            )
+
+            warn = await message.reply_text(
+                "⚠️ This file will be deleted within 10 minutes.\n\n"
+                "Please forward it to Saved Messages."
+            )
+
+            asyncio.create_task(
+                delete_after(sent, warn)
+            )
+
+        except Exception:
+            await message.reply_text(
+                "❌ File not found."
+            )
+
+    else:
+
+        await message.reply_text(
+            "📂 Send me a file.\n\n"
+            "I will generate a shareable link."
+        )
+
+# =========================
+# TRY AGAIN BUTTON
+# =========================
+
+@app.on_callback_query(filters.regex(r"check_(\d+)"))
+async def check_join_callback(client, query):
+
+    user_id = query.from_user.id
+    file_id = int(query.data.split("_")[1])
 
     if not await is_joined(user_id):
 
@@ -93,49 +160,48 @@ async def start_handler(client, message):
                         "📢 Join Channel",
                         url=CHANNEL_LINK
                     )
+                ],
+                [
+                    InlineKeyboardButton(
+                        "🔄 Try Again",
+                        callback_data=f"check_{file_id}"
+                    )
                 ]
             ]
         )
 
-        await message.reply_text(
-            "⚠️ You Have to Join the Channel First",
+        await query.message.edit_text(
+            "❌ You haven't joined the channel yet.",
             reply_markup=buttons
         )
+
         return
 
-    # Link open
-    if len(message.command) > 1:
+    try:
 
-        try:
-            file_id = int(message.command[1])
-
-            sent = await client.copy_message(
-                chat_id=message.chat.id,
-                from_chat_id=STORE_CHANNEL,
-                message_id=file_id
-            )
-
-            warn = await message.reply_text(
-               "›› Yᴏᴜʀ ғɪʟᴇs ᴡɪʟʟ ʙᴇ ᴅᴇʟᴇᴛᴇᴅ ᴡɪᴛʜɪɴ 10 Mɪɴᴜᴛᴇs.\n"
-    "Sᴏ ᴘʟᴇᴀsᴇ ғᴏʀᴡᴀʀᴅ ᴛʜᴇᴍ ᴛᴏ Saved Messages ғᴏʀ ғᴜᴛᴜʀᴇ ᴀᴠᴀɪʟᴀʙɪʟɪᴛʏ."
-            )
-
-            asyncio.create_task(
-                delete_after(sent, warn)
-            )
-
-        except Exception:
-            await message.reply_text(
-                "❌ File Not Found."
-            )
-
-    else:
-
-        await message.reply_text(
-            "📂 আমাকে একটি File পাঠান।\n\n"
-            "আমি Link তৈরি করে দেব।"
+        sent = await client.copy_message(
+            chat_id=query.message.chat.id,
+            from_chat_id=STORE_CHANNEL,
+            message_id=file_id
         )
 
+        warn = await query.message.reply_text(
+            "⚠️ This file will be deleted within 10 minutes.\n\n"
+            "Please forward it to Saved Messages."
+        )
+
+        asyncio.create_task(
+            delete_after(sent, warn)
+        )
+
+        await query.message.delete()
+
+    except Exception:
+
+        await query.answer(
+            "File not found!",
+            show_alert=True
+        )
 
 # =========================
 # STORE FILE
@@ -163,14 +229,21 @@ async def store_file(client, message):
                         "📢 Join Channel",
                         url=CHANNEL_LINK
                     )
+                ],
+                [
+                    InlineKeyboardButton(
+                        "🔄 Try Again",
+                        callback_data="check_0"
+                    )
                 ]
             ]
         )
 
         await message.reply_text(
-            "⚠️ আগে চ্যানেলে Join করুন।",
+            "⚠️ Please join our channel first.",
             reply_markup=buttons
         )
+
         return
 
     stored = await message.copy(
@@ -188,13 +261,12 @@ async def store_file(client, message):
     )
 
     await message.reply_text(
-        f"✅ File Stored Successfully!\n\n"
+        "✅ File Stored Successfully!\n\n"
         f"🔗 {link}"
     )
 
-
 # =========================
-# RUN
+# RUN BOT
 # =========================
 
 print("Bot Started...")
